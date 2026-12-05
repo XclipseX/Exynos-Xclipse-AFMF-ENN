@@ -20,5 +20,10 @@ updated: 2026-11-24
 - NPU: DEPTH_TO_SPACE không chạy NPU; dispatch Samsung chỉ nhận DMA-BUF; TensorBuffer int8 phải gọi bằng reflection
 - Nhiệt SoC: dùng /sys/class/sec/sec-ap-thermistor/temperature (sysfs thermal bị SELinux chặn)
 
+## Research
+- [[review-2026-12-05-latency-power]]
+- [[gemini-prompt-2026-12-05]]
+
 ## Recent sessions
+- [[2026-12-05]]
 - [[2026-11-24]]
