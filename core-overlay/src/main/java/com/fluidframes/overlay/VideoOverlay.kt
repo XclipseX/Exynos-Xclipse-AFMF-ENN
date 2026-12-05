@@ -42,7 +42,9 @@ class VideoOverlay(private val host: OverlayHost, private val listener: Listener
         if (view != null) return
         val sv = SurfaceView(host.context)
         sv.setZOrderOnTop(true)
-        sv.holder.setFormat(PixelFormat.RGBA_8888)
+        // Đục hoàn toàn: SurfaceFlinger bỏ qua (cull) lớp game bị che, DPU chỉ đọc 1 lớp thay vì 2 và không trộn alpha.
+        // Khung ta present vốn đã phủ kín màn hình với alpha = 1 nên hình hiển thị không đổi.
+        sv.holder.setFormat(PixelFormat.OPAQUE)
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) = Unit
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
@@ -69,7 +71,7 @@ class VideoOverlay(private val host: OverlayHost, private val listener: Listener
             WindowManager.LayoutParams.MATCH_PARENT,
             host.windowType,
             flags,
-            PixelFormat.TRANSLUCENT,
+            PixelFormat.OPAQUE,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS

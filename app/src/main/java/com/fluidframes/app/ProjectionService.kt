@@ -69,11 +69,10 @@ class ProjectionService : Service() {
         val cur = disp.refreshRate
         val can = RefreshForce.canForce(this)
         val now = android.os.SystemClock.elapsedRealtime()
-        if (cur in 1f..(want - 1f)) {
-            // Thấp hơn mục tiêu: ép lại NGAY mỗi lượt (không chờ), kèm bỏ phiếu overlay.
-            if (RefreshForce.reassert(this, want.toFloat())) hzFixCount++
-            if (now - hzLowSince >= 2000 || hzLowSince == 0L) { overlay?.revoteRefresh(); hzLowSince = now }   // bỏ phiếu overlay tối đa 2s/lần
-        }
+        // KHÔNG ép lại theo chu kỳ nữa: phiếu 120 Hz của overlay đặt 1 lần khi tạo surface là đủ. Ghi Settings/bỏ phiếu lại
+        // mỗi 250 ms không thắng được khoá 60 Hz của game/GOS (Vote ưu tiên 6 > 3), chỉ làm hệ thống tính lại chế độ màn hình,
+        // tốn CPU và có thể gây giật/nháy LTPO. Chỉ ghi nhận thời điểm bị kéo xuống để HUD/CSV biết.
+        if (cur in 1f..(want - 1f)) { if (hzLowSince == 0L) hzLowSince = now } else hzLowSince = 0L
         if (RefreshForce.blocked) return com.fluidframes.overlay.HudOverlay.row("Ép Hz", "%.0f (game giữ, cần quyền hệ thống để ép lên %d)".format(cur, want), com.fluidframes.overlay.HudOverlay.Y)
         val perm = if (can) "" else " · THIẾU quyền Sửa đổi cài đặt hệ thống"
         return com.fluidframes.overlay.HudOverlay.row("Ép Hz", "%.0f→%d · thử %d, được %d%s%s%s".format(cur, want, RefreshForce.attempts, RefreshForce.reassertCount,

@@ -14,6 +14,7 @@ updated: 2026-11-24
 - [[ADR-0001-vulkan-default-opencl-experimental]]
 - [[ADR-0002-flow-3-int8-tiers]]
 - [[ADR-0003-upscale-separate-mode]]
+- [[ADR-0004-refresh-rate-no-root]]
 
 ## Known bugs / gotchas
 - [[bug-app-zoom-when-enabled]] (OPEN)
