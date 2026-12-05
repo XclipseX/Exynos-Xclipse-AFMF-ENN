@@ -19,6 +19,11 @@ class LiteRtBackend(private val context: Context, private val preferNpu: Boolean
     private var inBufs: List<TensorBuffer> = emptyList()
     private var outBufs: List<TensorBuffer> = emptyList()
     private var inArr = FloatArray(0)
+    // Model *_i8io: đầu vào int8 (GPU đã lượng tử sẵn, scale 1/255, zp -128) => chép ít hơn 4 lần so với float32.
+    @Volatile var int8In = false; private set
+    private var inArr8 = ByteArray(0)
+    private var w8: java.lang.reflect.Method? = null
+    private var int8Checked = false
     private var outArr = FloatArray(0)
     private var usedNpu = false
 
@@ -60,7 +65,7 @@ class LiteRtBackend(private val context: Context, private val preferNpu: Boolean
         lastError = ""
         if (!preferNpu) return false
         // APK chỉ mang model INT8 (3 mức 192/640/1280).
-        val order0 = listOf("int8")
+        val order0 = listOf("i8io", "int8")
         val files = order0.mapNotNull { suf ->
             val p = if (suf.isEmpty()) "models/flow_$longSide.tflite" else "models/flow_${longSide}_$suf.tflite"
             if (try { context.assets.open(p).use { it.available() > 2048 } } catch (_: Throwable) { false }) suf to p else null
@@ -76,12 +81,20 @@ class LiteRtBackend(private val context: Context, private val preferNpu: Boolean
                 val ib = m.createInputBuffers()
                 val ob = m.createOutputBuffers()
                 env = e; model = m; inBufs = ib; outBufs = ob
-                inArr = FloatArray(6 * procW * procH)
+                int8In = suf == "i8io"
+                if (int8In) {
+                    w8 = ib[0].javaClass.methods.firstOrNull { it.name == "writeInt8" && it.parameterTypes.size == 1 && it.parameterTypes[0] == ByteArray::class.java }
+                    inArr8 = ByteArray(6 * procW * procH); int8Checked = false
+                    if (w8 == null && ib[0].javaClass.methods.none { it.name == "writeBuffer" }) {
+                        throw IllegalStateException("model đầu vào int8 nhưng TensorBuffer thiếu writeInt8/writeBuffer")
+                    }
+                }
+                inArr = if (int8In) FloatArray(0) else FloatArray(6 * procW * procH)
                 outArr = FloatArray(5 * (procW / 2) * (procH / 2))
                 usedNpu = true
                 probeFast()
                 usedStrategy = s
-                loadedPrec = when (suf) { "int8" -> "INT8"; "fp16" -> "FP16"; else -> "FP32" }
+                loadedPrec = when (suf) { "i8io" -> "INT8 vào int8"; "int8" -> "INT8"; "fp16" -> "FP16"; else -> "FP32" }
                 prefs.edit().putString("strategy", s.id).apply()
                 Log.i(TAG, "Nạp $path trên NPU bằng cách ${s.id}: ${s.label}")
                 return true
@@ -106,7 +119,38 @@ class LiteRtBackend(private val context: Context, private val preferNpu: Boolean
             var t2 = 0L
             val fw = fastW; val fr = fastR
             var fastDone = false
-            if (fw != null && fr != null) try {
+            if (int8In) {
+                // Ghi đầu vào int8: ưu tiên chép thẳng ByteBuffer (writeBuffer), không thì qua mảng byte dùng lại (writeInt8).
+                stage = "ghi buffer int8"
+                val src = input.duplicate().apply { position(0); limit(inArr8.size) }.slice()
+                var wrote = false
+                if (fw != null && int8Checked) try { callFast(fw, inBufs[0], src); wrote = true } catch (_: Throwable) { fastW = null }
+                if (!wrote) {
+                    src.position(0); src.get(inArr8)
+                    val w = w8 ?: throw IllegalStateException("thiếu writeInt8")
+                    w.invoke(inBufs[0], inArr8)
+                    // Lần đầu: thử đường ghi thẳng cho các khung sau (đã có dữ liệu chuẩn để so).
+                    if (!int8Checked && fw != null) {
+                        int8Checked = true
+                        try {
+                            val r8 = inBufs[0].javaClass.methods.firstOrNull { it.name == "readInt8" && it.parameterTypes.isEmpty() }
+                            callFast(fw, inBufs[0], src)
+                            val back = r8?.invoke(inBufs[0]) as? ByteArray
+                            var ok = back != null && back.size >= minOf(4096, inArr8.size)
+                            if (ok) for (i in 0 until minOf(4096, inArr8.size)) if (back!![i] != inArr8[i]) { ok = false; break }
+                            if (!ok) { fastW = null; fastNote += " (int8 thẳng sai → tắt)" }
+                        } catch (_: Throwable) { fastW = null }
+                    }
+                }
+                t1 = System.nanoTime()
+                stage = "chạy model"
+                m.run(inBufs, outBufs)
+                t2 = System.nanoTime()
+                stage = "đọc output"
+                if (fr != null) try { callFast(fr, outBufs[0], output); fastDone = true } catch (_: Throwable) { fastR = null }
+                if (!fastDone) { outArr = outBufs[0].readFloat(); output.position(0); output.asFloatBuffer().put(outArr) }
+                fastDone = true
+            } else if (fw != null && fr != null) try {
                 stage = "ghi buffer (direct)"
                 callFast(fw, inBufs[0], input)
                 if (!fastChecked) {   // lần đầu: kiểm chứng kết quả giống đường FloatArray, sai thì tắt đường nhanh

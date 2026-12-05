@@ -86,6 +86,7 @@ Pipeline::~Pipeline() {
         DestroyBuf(nnFlow_);
         DestroyBuf(metrics_);
         vkDestroyPipeline(dev_, pPre_, nullptr);
+        if (pNnPack_) vkDestroyPipeline(dev_, pNnPack_, nullptr);
         vkDestroyPipeline(dev_, pBlock_, nullptr);
         vkDestroyPipeline(dev_, pFlowPack_, nullptr);
         vkDestroyPipeline(dev_, pWarp_, nullptr);
@@ -419,6 +420,7 @@ bool Pipeline::CreatePipelines(AAssetManager* assets) {
     pBlock_ = MakeComputePipeline(assets, "blockmatch");
     pFlowPack_ = MakeComputePipeline(assets, "flowpack");
     pWarp_ = MakeComputePipeline(assets, "warp");
+    pNnPack_ = MakeComputePipeline(assets, "nnpack");   // không bắt buộc: thiếu thì chỉ dùng được model đầu vào float
     return pPre_ && pBlock_ && pFlowPack_ && pWarp_;
 }
 
@@ -1264,6 +1266,7 @@ int Pipeline::NnPre(AHardwareBuffer* prev, AHardwareBuffer* cur) {
     vkCmdPushConstants(cb, pl_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PushConstants), &pc);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pPre_);
     vkCmdDispatch(cb, CeilDiv(procW_, 8), CeilDiv(procH_, 8), 1);
+    if (nnInt8_) RecordNnPack(cb);
     // Chế độ OpenCL: chép prev/cur sang buffer dma_buf tuyến tính cho OpenCL.
     clPacked_[si] = false;
     if (clMode_ && cl_ && pPack_ && EnsureClSlots() && clSlotOk_[si]) {
@@ -1545,6 +1548,7 @@ int Pipeline::Begin(AHardwareBuffer* prev, AHardwareBuffer* cur, bool nn, bool b
 
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pPre_);
     vkCmdDispatch(cb, CeilDiv(procW_, 8), CeilDiv(procH_, 8), 1);
+    if (nnInt8_ && pc_.useNN != 0) RecordNnPack(cb);
     CmdMemBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
                   VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT);
     if (tsValid_) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp_, 1);
@@ -2399,6 +2403,22 @@ std::string Pipeline::SetClMode(bool on) {
     clMode_ = true;
     SetClInfo("OpenCL · " + cl_->Describe() + " (chờ khung đầu)");
     return ClInfo();
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Tensor NN INT8: nnpack.comp đọc lowPrev/lowCur (preprocess vừa ghi) và ghi 6 kênh int8 vào nnIn.
+// ---------------------------------------------------------------------------------------------
+void Pipeline::RecordNnPack(VkCommandBuffer cb) {
+    CmdMemBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pNnPack_);
+    vkCmdDispatch(cb, CeilDiv(procW_ / 4, 8), CeilDiv(procH_, 8), 1);
+}
+
+bool Pipeline::SetNnInt8(bool on) {
+    std::lock_guard<std::mutex> lk(mu_);
+    nnInt8_ = on && pNnPack_ != VK_NULL_HANDLE && procW_ % 4 == 0;
+    return nnInt8_ == on;
 }
 
 }  // namespace ff

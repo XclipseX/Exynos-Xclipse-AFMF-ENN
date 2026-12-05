@@ -466,6 +466,12 @@ class FramePipeline(
                 markFail(longSide, true, "không nạp được flow_$longSide.tflite → GPU (đổi tier để thử lại)")
                 return false
             }
+            // Model đầu vào int8: GPU phải ghi tensor int8 (nnpack). Không bật được thì không dùng model này.
+            val want8 = (b as? com.fluidframes.enn.LiteRtBackend)?.int8In == true
+            if (!native.setNnInt8(want8) && want8) {
+                markFail(longSide, true, "thiếu shader nnpack cho model int8 → GPU")
+                return false
+            }
             backendLoadedFor = longSide
             backendPrec = wantPrec
             appliedPow = -1   // model mới nạp: dispatch đã đặt lại chế độ điện, đặt lại theo cài đặt

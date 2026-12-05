@@ -232,3 +232,9 @@ FN(jstring, nativeClInfo)(JNIEnv* env, jclass, jlong h) {
     auto* p = reinterpret_cast<ff::Pipeline*>(h);
     return env->NewStringUTF(p ? p->ClInfo().c_str() : "");
 }
+
+// Tensor NN đầu vào INT8 (model *_i8io).
+FN(jboolean, nativeSetNnInt8)(JNIEnv*, jclass, jlong h, jboolean on) {
+    auto* p = reinterpret_cast<ff::Pipeline*>(h);
+    return (p && p->SetNnInt8(on == JNI_TRUE)) ? JNI_TRUE : JNI_FALSE;
+}

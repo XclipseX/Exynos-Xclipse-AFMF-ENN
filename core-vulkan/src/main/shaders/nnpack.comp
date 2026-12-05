@@ -1,0 +1,35 @@
+#version 450
+// Tensor NN đầu vào INT8 (NCHW, 6 kênh: prev.rgb, cur.rgb) từ lowPrev/lowCur RGBA8 do preprocess vừa ghi.
+// Lượng tử: q = round(v * 255) - 128 (scale 1/255, zero point -128) — trùng giá trị 8 bit của ảnh nên không mất mát.
+// Mỗi luồng xử lý 4 điểm liền nhau trên một hàng => ghi 6 từ 32 bit (mỗi kênh một từ), không cần atomic.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 2, rgba8) uniform readonly image2D lowPrev;
+layout(set = 0, binding = 3, rgba8) uniform readonly image2D lowCur;
+layout(set = 0, binding = 4) writeonly buffer NnIn { uint w[]; };
+
+layout(push_constant) uniform PC {
+    int srcW, srcH, lowW, lowH, flowW, flowH, outW, outH;
+    float t; int mode; int useNN; int pad0;
+    float flowScaleX, flowScaleY; float staticThr; float occThr;
+} pc;
+
+uint q8(float v) { return uint(int(round(clamp(v, 0.0, 1.0) * 255.0)) - 128) & 0xffu; }
+
+void main() {
+    int qx = int(gl_GlobalInvocationID.x);   // nhóm 4 điểm
+    int y = int(gl_GlobalInvocationID.y);
+    if (qx * 4 >= pc.lowW || y >= pc.lowH) return;
+    uint c[6] = uint[6](0u, 0u, 0u, 0u, 0u, 0u);
+    for (int k = 0; k < 4; ++k) {
+        ivec2 p = ivec2(qx * 4 + k, y);
+        vec3 a = imageLoad(lowPrev, p).rgb;
+        vec3 b = imageLoad(lowCur, p).rgb;
+        uint sh = uint(8 * k);
+        c[0] |= q8(a.r) << sh; c[1] |= q8(a.g) << sh; c[2] |= q8(a.b) << sh;
+        c[3] |= q8(b.r) << sh; c[4] |= q8(b.g) << sh; c[5] |= q8(b.b) << sh;
+    }
+    int planeW = (pc.lowW * pc.lowH) / 4;          // số từ mỗi kênh (lowW chia hết cho 32)
+    int idx = (y * pc.lowW) / 4 + qx;
+    for (int ch = 0; ch < 6; ++ch) w[ch * planeW + idx] = c[ch];
+}

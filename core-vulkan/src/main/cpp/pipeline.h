@@ -53,6 +53,8 @@ public:
 
     // Chế độ tính toán OpenCL (thử nghiệm) cho đường NPU: flowpack + warp chạy trên OpenCL qua dma_buf.
     std::string SetClMode(bool on);
+    // Tensor NN đầu vào INT8 (model *_i8io): GPU ghi byte thay vì float32 (nhỏ hơn 4 lần). Trả false nếu thiếu shader.
+    bool SetNnInt8(bool on);
     std::string ClInfo();
     bool ClActive();
     ~Pipeline();
@@ -234,6 +236,9 @@ private:
     VkDescriptorPool dpool_ = VK_NULL_HANDLE;
     VkDescriptorSet ds_ = VK_NULL_HANDLE;
     VkPipeline pPre_ = VK_NULL_HANDLE;
+    VkPipeline pNnPack_ = VK_NULL_HANDLE;
+    bool nnInt8_ = false;
+    void RecordNnPack(VkCommandBuffer cb);
     VkPipeline pBlock_ = VK_NULL_HANDLE;
     VkPipeline pFlowPack_ = VK_NULL_HANDLE;
     VkPipeline pWarp_ = VK_NULL_HANDLE;

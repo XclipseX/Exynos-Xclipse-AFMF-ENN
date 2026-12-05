@@ -46,6 +46,9 @@ jobs:
           pip install -q opencv-python-headless > /dev/null 2>&1 || true
           LD_PRELOAD=$SHIM python make_quant_models.py --ifr weights/IFRNet_S_Vimeo90K.pth --compile > /tmp/q.log 2>&1 || true
           echo "::notice title=quant::$(tr "\r" "\n" < /tmp/q.log | grep QRESULT | cut -c1-200 | tr '\n' '|')"
+          # Bản INT8 đầu vào int8 cho 3 mức app dùng (GPU ghi thẳng byte → NPU, bớt 4× dữ liệu chép).
+          LD_PRELOAD=$SHIM python make_quant_models.py --ifr weights/IFRNet_S_Vimeo90K.pth --sizes 192x64,640x288,1280x576 --kinds i8io --compile > /tmp/qi.log 2>&1 || true
+          echo "::notice title=quanti8io::$(tr "\r" "\n" < /tmp/qi.log | grep QRESULT | cut -c1-200 | tr '\n' '|')"
       - name: Model super-resolution / làm nét (đo tốc độ NPU)
         working-directory: models
         continue-on-error: true
@@ -64,7 +67,7 @@ jobs:
           mkdir -p /tmp/pm/models && cd models
           for n in 192 256 320 384 480 640 960 1280 probe_nchw probe_nhwc; do f=$(find out_models/c$n -name '*Samsung*' -name '*.tflite' | head -1); [ -n "$f" ] && cp "$f" /tmp/pm/models/flow_$n.tflite; done
           for n in op_resize op_gather op_gather_warp op_gather_nd op_shift25 op_gwarp_640 op_gwarp_960 op_gwarp_1280; do f=$(find out_ops/c_${n}_1 out_ops/c_${n}_0 -name '*Samsung*' -name '*.tflite' 2>/dev/null | head -1); [ -n "$f" ] && cp "$f" /tmp/pm/models/flow_$n.tflite; done
-          for n in 192 256 320 384 480 640 960 1280; do for k in fp16 int8; do f=$(find out_quant/c${n}_${k} -name '*Samsung*' -name '*.tflite' 2>/dev/null | head -1); [ -n "$f" ] && cp "$f" /tmp/pm/models/flow_${n}_${k}.tflite; done; done
+          for n in 192 256 320 384 480 640 960 1280; do for k in fp16 int8 i8io; do f=$(find out_quant/c${n}_${k} -name '*Samsung*' -name '*.tflite' 2>/dev/null | head -1); [ -n "$f" ] && cp "$f" /tmp/pm/models/flow_${n}_${k}.tflite; done; done
           for d in out_sr/c_*; do [ -d "$d" ] || continue; n=${d#out_sr/c_}; f=$(find "$d" -name '*Samsung*' -name '*.tflite' 2>/dev/null | head -1); [ -n "$f" ] && cp "$f" /tmp/pm/models/sr_$n.tflite; done
           for d in out_sr_trained/c_*; do [ -d "$d" ] || continue; n=${d#out_sr_trained/c_}; f=$(find "$d" -name '*Samsung*' -name '*.tflite' 2>/dev/null | head -1); [ -n "$f" ] && cp "$f" /tmp/pm/models/$n.tflite; done
           ls -l /tmp/pm/models
